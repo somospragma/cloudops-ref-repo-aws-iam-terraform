@@ -24,4 +24,27 @@ locals {
   ])
 
   policy_map = { for p in local.policy_flat : p.key => p }
+
+  # Nombre físico del rol: name_override si se define; si no, la convención del módulo.
+  role_names = {
+    for role_key, role in var.iam_config : role_key => coalesce(
+      role.name_override,
+      join("-", [var.client, var.project, var.environment, "role", role.service, role.application, role.functionality])
+    )
+  }
+
+  # Flatten de inline policies: clave estable "<rol>/<policy>". Una clave
+  # duplicada hace fallar el plan (Duplicate object key) en vez de descartarse.
+  inline_policy_flat = flatten([
+    for role_key, role in var.iam_config : [
+      for policy_name, policy_json in role.inline_policies : {
+        key         = "${role_key}/${policy_name}"
+        role_key    = role_key
+        policy_name = policy_name
+        policy_json = policy_json
+      }
+    ]
+  ])
+
+  inline_policy_map = { for p in local.inline_policy_flat : p.key => p }
 }

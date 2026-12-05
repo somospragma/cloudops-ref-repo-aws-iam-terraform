@@ -146,4 +146,42 @@ iam_config = {
     ]
     additional_tags = {}
   }
+
+  # Ejemplo 4: adopción de un rol existente (nombre exacto, description, duración
+  # de sesión, inline policy y trust policy propio). Todos los campos son opcionales;
+  # sin ellos el rol sigue la convención. Con assume_role_policy_json, identifiers y
+  # principal_conditions deben ir vacíos y assume_role_actions sin definir.
+  "legacy-signer" = {
+    functionality        = "signer"
+    application          = "app03"
+    service              = "iam"
+    path                 = "/"
+    type                 = "AWS"
+    identifiers          = []
+    principal_conditions = []
+    policies             = []
+
+    name_override        = "my-existing-role-name"
+    description          = "Rol existente adoptado por el módulo"
+    max_session_duration = 7200
+    inline_policies = {
+      "logs" = jsonencode({
+        Version = "2012-10-17"
+        Statement = [{
+          Effect   = "Allow"
+          Action   = ["logs:CreateLogStream", "logs:PutLogEvents"]
+          Resource = "*"
+        }]
+      })
+    }
+    assume_role_policy_json = jsonencode({
+      Version = "2012-10-17"
+      Statement = [{
+        Effect    = "Allow"
+        Principal = { AWS = "arn:aws:iam::123456789012:root" }
+        Action    = "sts:AssumeRole"
+        Condition = { StringEquals = { "sts:ExternalId" = "example" } }
+      }]
+    })
+  }
 }

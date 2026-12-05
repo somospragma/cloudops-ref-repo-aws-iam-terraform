@@ -6,6 +6,7 @@ Este módulo facilita la creación de los siguientes recursos en AWS:
 
 - IAM Role
 - IAM Policy
+- IAM Role Policy (inline, opcional)
 - IAM Instance Profile (automático para roles de EC2)
 
 ### Características Especiales
@@ -15,6 +16,16 @@ Este módulo facilita la creación de los siguientes recursos en AWS:
 - **Assume Role Actions Configurable**: El campo `assume_role_actions` permite personalizar las acciones del assume role policy. Por defecto es `["sts:AssumeRole"]`. Para EKS Auto Mode usar `["sts:AssumeRole", "sts:TagSession"]`.
 
 - **Managed Policies**: El campo `managed_policy_arns` permite adjuntar políticas administradas de AWS (ej: `AmazonECSTaskExecutionRolePolicy`) sin necesidad de crearlas manualmente.
+
+- **Atributos opcionales del rol (v1.1.0)**: todos los campos siguientes son opcionales; si no se usan (o se pasan en `null`, que equivale a omitirlos, igual que en v1.0.1) el plan no cambia respecto de v1.0.1:
+  - `name_override`: nombre físico exacto del rol, útil para adoptar un rol existente sin recrearlo. Si no se define (`null` o cadena vacía), se usa la convención `<client>-<project>-<environment>-role-<service>-<application>-<functionality>`. El tag `Name` sigue al nombre efectivo.
+  - `description`: descripción del rol (por defecto `null`, equivalente a no definirla).
+  - `max_session_duration`: duración máxima de sesión en segundos, número entero entre 3600 y 43200 (por defecto `null`, equivalente a no definirla).
+
+- **Inline policies y trust policy propio (v1.2.0)**: también opcionales; sin ellos el plan no cambia respecto de v1.1.0:
+  - `inline_policies`: `map(string)` de nombre de policy a documento JSON (con la clave `Statement`); crea un `aws_iam_role_policy` por entrada con clave `<rol>/<policy>`. El nombre debe cumplir el patrón de IAM (1 a 128 caracteres de `[A-Za-z0-9_+=,.@-]`, sin `/`), lo que además garantiza que la clave final sea única. **Quitar una entrada de `inline_policies` borra esa policy del rol en AWS**; renombrar la clave del rol cambia la dirección de sus inline (usar `moved {}`). No gestiones la misma inline (mismo rol y nombre) también fuera del módulo: ambos recursos se pisarían; con nombres distintos conviven. Pensado para adoptar roles que ya tienen policies inline; para roles nuevos se recomienda `policies` (policies gestionadas).
+  - `assume_role_policy_json`: documento completo de trust policy (JSON con la clave `Statement`). Si se define, reemplaza al generado a partir de `type`, `identifiers`, `assume_role_actions` y `principal_conditions`. `type` sigue siendo obligatorio por el tipo del objeto y se ignora; `identifiers` y `principal_conditions` **deben ser listas vacías** y `assume_role_actions` **debe quedar sin definir**, de lo contrario la validación falla (así un campo escrito por el consumidor nunca se descarta en silencio). La validación de `assume_role_policy_json` es estructural (JSON con la clave `Statement`); no limita quién puede asumir el rol. Si el JSON se conoce recién en el apply, las validaciones pueden ejecutarse en el apply en lugar del plan: el apply falla antes de crear el rol.
+  - **Advertencia**: con `assume_role_policy_json` el módulo deja de garantizar el trust policy de ese rol; la revisión de seguridad (quién puede asumirlo y bajo qué condiciones) queda del lado del consumidor. Las herramientas de análisis del plan (por ejemplo checkov) siguen aplicando.
 
 Consulta CHANGELOG.md para la lista de cambios de cada versión. *Recomendamos encarecidamente que en tu código fijes la versión exacta que estás utilizando para que tu infraestructura permanezca estable y actualices las versiones de manera sistemática para evitar sorpresas.*
 
@@ -30,9 +41,15 @@ cloudops-ref-repo-aws-iam-terraform/
     ├── providers.tf
     ├── terraform.tfvars.sample
     └── variables.tf
+├── tests
+│   ├── backward_compat.tftest.hcl
+│   ├── inline_trust.tftest.hcl
+│   ├── new_features.tftest.hcl
+│   └── unknown_trust/
 ├── .gitignore
 ├── CHANGELOG.md
 ├── data.tf
+├── locals.tf
 ├── main.tf
 ├── outputs.tf
 ├── providers.tf
@@ -43,6 +60,7 @@ cloudops-ref-repo-aws-iam-terraform/
 - Los archivos principales del módulo (`data.tf`, `main.tf`, `outputs.tf`, `variables.tf`, `providers.tf`) se encuentran en el directorio raíz.
 - `CHANGELOG.md` y `README.md` también están en el directorio raíz para fácil acceso.
 - La carpeta `sample/` contiene un ejemplo de implementación del módulo.
+- La carpeta `tests/` contiene pruebas con `terraform test` y `mock_provider` (no requieren credenciales de AWS): `terraform init -backend=false && terraform test`.
 
 ## Seguridad & Cumplimiento
  
@@ -138,6 +156,49 @@ module "iam" {
 }
 ```
 
+### Ejemplo: adopción de un rol existente
+
+```hcl
+iam_config = {
+  "legacy-signer" = {
+    functionality        = "signer"
+    application          = "app01"
+    service              = "iam"
+    path                 = "/"
+    type                 = "AWS"   # obligatorio por el tipo; se ignora con assume_role_policy_json
+    identifiers          = []      # deben ir vacíos con assume_role_policy_json
+    principal_conditions = []      # deben ir vacías con assume_role_policy_json
+    policies             = []
+
+    name_override        = "my-existing-role-name"
+    description          = "Rol existente adoptado por el módulo"
+    max_session_duration = 7200
+    inline_policies = {
+      "logs" = jsonencode({
+        Version   = "2012-10-17"
+        Statement = [{ Effect = "Allow", Action = ["logs:PutLogEvents"], Resource = "*" }]
+      })
+    }
+    assume_role_policy_json = jsonencode({
+      Version = "2012-10-17"
+      Statement = [{
+        Effect    = "Allow"
+        Principal = { AWS = "arn:aws:iam::123456789012:root" }
+        Action    = "sts:AssumeRole"
+        Condition = { StringEquals = { "sts:ExternalId" = "example" } }
+      }]
+    })
+  }
+}
+```
+
+Para adoptar recursos existentes hay que importarlos:
+
+- el rol, en `module.<nombre>.aws_iam_role.iam_role["<clave>"]`, con id igual al nombre del rol;
+- cada inline policy, en `module.<nombre>.aws_iam_role_policy.inline["<clave>/<policy>"]`, con id `<nombre-rol>:<policy>`.
+
+Las inline policies no son exclusivas: las que el rol ya tenga y no figuren en `inline_policies` no se gestionan ni se borran.
+
 ## Requirements
 
 | Name | Version |
@@ -158,6 +219,7 @@ module "iam" {
 | [aws_iam_role.iam_role](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/iam_role) | resource |
 | [aws_iam_policy.policy](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/iam_policy) | resource |
 | [aws_iam_role_policy_attachment.attachment](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/iam_role_policy_attachment) | resource |
+| [aws_iam_role_policy.inline](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/iam_role_policy) | resource |
 | [aws_iam_role_policy_attachment.managed_policy_attachment](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/iam_role_policy_attachment) | resource |
 | [aws_iam_instance_profile.instance_profile](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/iam_instance_profile) | resource |
 | [aws_iam_policy_document.assume_role](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/iam_policy_document) | data source |
@@ -186,6 +248,11 @@ module "iam" {
 | <a name="policies.policy_statements.condition.test"></a> [policies.policy_statements.condition.test](#input\policies.policy_statements.condition.test) | Name of the IAM condition operator to evaluate. | `string` | n/a | yes |
 | <a name="policies.policy_statements.condition.variable"></a> [policies.policy_statements.condition.variable](#input\policies.policy_statements.condition.variable) | Name of a Context Variable to apply the condition to. Context variables may either be standard AWS variables starting with aws: or service-specific variables prefixed with the service name. | `string` | n/a | yes |
 | <a name="policies.policy_statements.condition.values"></a> [policies.policy_statements.condition.values](#input\policies.policy_statements.condition.values) | Values to evaluate the condition against. If multiple values are provided, the condition matches if at least one of them applies. That is, AWS evaluates multiple values as though using an "OR" boolean operation. | `(list(string))` | n/a | yes |
+| <a name="name_override"></a> [name_override](#input\name_override) | Exact physical name of the IAM role. If null, the module naming convention is used. | `string` | `null` | no |
+| <a name="description"></a> [description](#input\description) | Description of the IAM role. | `string` | `null` | no |
+| <a name="max_session_duration"></a> [max_session_duration](#input\max_session_duration) | Maximum session duration in seconds (whole number, 3600 to 43200). If null, the provider default is used. | `number` | `null` | no |
+| <a name="inline_policies"></a> [inline_policies](#input\inline_policies) | Inline policies of the role: policy name (IAM name pattern, no slash) => JSON document with a Statement key. | `map(string)` | `{}` | no |
+| <a name="assume_role_policy_json"></a> [assume_role_policy_json](#input\assume_role_policy_json) | Complete trust policy as JSON with a Statement key. If set, it replaces the generated one; identifiers and principal_conditions must be empty. | `string` | `null` | no |
 
 ## Outputs
 
