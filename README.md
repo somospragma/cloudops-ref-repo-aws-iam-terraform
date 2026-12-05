@@ -16,6 +16,11 @@ Este módulo facilita la creación de los siguientes recursos en AWS:
 
 - **Managed Policies**: El campo `managed_policy_arns` permite adjuntar políticas administradas de AWS (ej: `AmazonECSTaskExecutionRolePolicy`) sin necesidad de crearlas manualmente.
 
+- **Atributos opcionales del rol (v1.1.0)**: todos los campos siguientes son opcionales; si no se usan (o se pasan en `null`, que equivale a omitirlos, igual que en v1.0.1) el plan no cambia respecto de v1.0.1:
+  - `name_override`: nombre físico exacto del rol, útil para adoptar un rol existente sin recrearlo. Si no se define (`null` o cadena vacía), se usa la convención `<client>-<project>-<environment>-role-<service>-<application>-<functionality>`. El tag `Name` sigue al nombre efectivo.
+  - `description`: descripción del rol (por defecto `null`, equivalente a no definirla).
+  - `max_session_duration`: duración máxima de sesión en segundos, número entero entre 3600 y 43200 (por defecto `null`, equivalente a no definirla).
+
 Consulta CHANGELOG.md para la lista de cambios de cada versión. *Recomendamos encarecidamente que en tu código fijes la versión exacta que estás utilizando para que tu infraestructura permanezca estable y actualices las versiones de manera sistemática para evitar sorpresas.*
 
 ## Estructura del Módulo
@@ -30,9 +35,13 @@ cloudops-ref-repo-aws-iam-terraform/
     ├── providers.tf
     ├── terraform.tfvars.sample
     └── variables.tf
+├── tests
+│   ├── backward_compat.tftest.hcl
+│   └── new_features.tftest.hcl
 ├── .gitignore
 ├── CHANGELOG.md
 ├── data.tf
+├── locals.tf
 ├── main.tf
 ├── outputs.tf
 ├── providers.tf
@@ -43,6 +52,7 @@ cloudops-ref-repo-aws-iam-terraform/
 - Los archivos principales del módulo (`data.tf`, `main.tf`, `outputs.tf`, `variables.tf`, `providers.tf`) se encuentran en el directorio raíz.
 - `CHANGELOG.md` y `README.md` también están en el directorio raíz para fácil acceso.
 - La carpeta `sample/` contiene un ejemplo de implementación del módulo.
+- La carpeta `tests/` contiene pruebas con `terraform test` y `mock_provider` (no requieren credenciales de AWS): `terraform init -backend=false && terraform test`.
 
 ## Seguridad & Cumplimiento
  
@@ -138,6 +148,29 @@ module "iam" {
 }
 ```
 
+### Ejemplo: adopción de un rol existente
+
+```hcl
+iam_config = {
+  "legacy-signer" = {
+    functionality        = "signer"
+    application          = "app01"
+    service              = "iam"
+    path                 = "/"
+    type                 = "AWS"
+    identifiers          = ["arn:aws:iam::123456789012:root"]
+    principal_conditions = []
+    policies             = []
+
+    name_override        = "my-existing-role-name"
+    description          = "Rol existente adoptado por el módulo"
+    max_session_duration = 7200
+  }
+}
+```
+
+Para adoptar un rol existente se importa en `module.<nombre>.aws_iam_role.iam_role["<clave>"]` con id igual al nombre del rol.
+
 ## Requirements
 
 | Name | Version |
@@ -186,6 +219,9 @@ module "iam" {
 | <a name="policies.policy_statements.condition.test"></a> [policies.policy_statements.condition.test](#input\policies.policy_statements.condition.test) | Name of the IAM condition operator to evaluate. | `string` | n/a | yes |
 | <a name="policies.policy_statements.condition.variable"></a> [policies.policy_statements.condition.variable](#input\policies.policy_statements.condition.variable) | Name of a Context Variable to apply the condition to. Context variables may either be standard AWS variables starting with aws: or service-specific variables prefixed with the service name. | `string` | n/a | yes |
 | <a name="policies.policy_statements.condition.values"></a> [policies.policy_statements.condition.values](#input\policies.policy_statements.condition.values) | Values to evaluate the condition against. If multiple values are provided, the condition matches if at least one of them applies. That is, AWS evaluates multiple values as though using an "OR" boolean operation. | `(list(string))` | n/a | yes |
+| <a name="name_override"></a> [name_override](#input\name_override) | Exact physical name of the IAM role. If null, the module naming convention is used. | `string` | `null` | no |
+| <a name="description"></a> [description](#input\description) | Description of the IAM role. | `string` | `null` | no |
+| <a name="max_session_duration"></a> [max_session_duration](#input\max_session_duration) | Maximum session duration in seconds (whole number, 3600 to 43200). If null, the provider default is used. | `number` | `null` | no |
 
 ## Outputs
 

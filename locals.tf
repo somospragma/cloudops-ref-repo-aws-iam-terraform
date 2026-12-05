@@ -24,4 +24,12 @@ locals {
   ])
 
   policy_map = { for p in local.policy_flat : p.key => p }
+
+  # Nombre físico del rol: name_override si se define; si no, la convención del módulo.
+  role_names = {
+    for role_key, role in var.iam_config : role_key => coalesce(
+      role.name_override,
+      join("-", [var.client, var.project, var.environment, "role", role.service, role.application, role.functionality])
+    )
+  }
 }

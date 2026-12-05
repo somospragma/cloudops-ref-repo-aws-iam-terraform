@@ -6,13 +6,15 @@ resource "aws_iam_role" "iam_role" {
   provider = aws.project
   for_each = var.iam_config
 
-  name               = join("-", [var.client, var.project, var.environment, "role", each.value.service, each.value.application, each.value.functionality])
-  path               = each.value.path
-  assume_role_policy = data.aws_iam_policy_document.assume_role[each.key].json
+  name                 = local.role_names[each.key]
+  description          = each.value.description
+  path                 = each.value.path
+  max_session_duration = each.value.max_session_duration
+  assume_role_policy   = data.aws_iam_policy_document.assume_role[each.key].json
 
   tags = merge(
     {
-      Name           = join("-", [var.client, var.project, var.environment, "role", each.value.service, each.value.application, each.value.functionality])
+      Name           = local.role_names[each.key]
       application_id = each.value.application
     },
     each.value.additional_tags

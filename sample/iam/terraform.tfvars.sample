@@ -146,4 +146,21 @@ iam_config = {
     ]
     additional_tags = {}
   }
+
+  # Ejemplo 4: adopción de un rol existente (nombre exacto, description y duración
+  # de sesión). Los tres campos son opcionales; sin ellos el rol sigue la convención.
+  "legacy-signer" = {
+    functionality        = "signer"
+    application          = "app03"
+    service              = "iam"
+    path                 = "/"
+    type                 = "AWS"
+    identifiers          = ["arn:aws:iam::123456789012:root"]
+    principal_conditions = []
+    policies             = []
+
+    name_override        = "my-existing-role-name"
+    description          = "Rol existente adoptado por el módulo"
+    max_session_duration = 7200
+  }
 }

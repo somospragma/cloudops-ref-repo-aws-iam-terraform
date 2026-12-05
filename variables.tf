@@ -49,8 +49,11 @@ variable "iam_config" {
         }))
       }))
     }))
-    managed_policy_arns = optional(list(string), [])
-    additional_tags     = optional(map(string), {})
+    managed_policy_arns  = optional(list(string), [])
+    additional_tags      = optional(map(string), {})
+    name_override        = optional(string)
+    description          = optional(string)
+    max_session_duration = optional(number)
   }))
   description = <<EOF
     Map of IAM roles to create. The key is a unique identifier for the role.
@@ -79,6 +82,9 @@ variable "iam_config" {
           - values: (list(string)) Values to evaluate the condition against. If multiple values are provided, the condition matches if at least one of them applies. That is, AWS evaluates multiple values as though using an "OR" boolean operation.
     - managed_policy_arns: (optional(list(string))) List of AWS managed policy ARNs to attach to the IAM role. For example: ["arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"]. Defaults to an empty list if not specified.
     - additional_tags: (optional(map(string))) Additional tags specific to this IAM role. Defaults to an empty map if not specified.
+    - name_override: (optional(string)) Exact physical name of the IAM role. If null (default), the name is built as <client>-<project>-<environment>-role-<service>-<application>-<functionality>.
+    - description: (optional(string)) Description of the IAM role. Defaults to null (no description is set).
+    - max_session_duration: (optional(number)) Maximum session duration in seconds (3600 to 43200). Defaults to null (provider default, 3600). Must be a whole number.
   EOF
 
   validation {
@@ -95,5 +101,13 @@ variable "iam_config" {
       contains(["AWS", "Service", "Federated", "CanonicalUser", "*"], config.type)
     ])
     error_message = "El tipo de principal debe ser uno de: AWS, Service, Federated, CanonicalUser, *."
+  }
+
+  validation {
+    condition = alltrue([
+      for key, config in var.iam_config :
+      config.max_session_duration == null ? true : (config.max_session_duration >= 3600 && config.max_session_duration <= 43200 && floor(config.max_session_duration) == config.max_session_duration)
+    ])
+    error_message = "max_session_duration debe ser un número entero entre 3600 y 43200 segundos."
   }
 }
